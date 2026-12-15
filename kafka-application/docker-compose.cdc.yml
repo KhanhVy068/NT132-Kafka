@@ -1,0 +1,50 @@
+# Overlay for the existing VM broker and PostgreSQL databases.
+services:
+  connect:
+    image: quay.io/debezium/connect:3.3.2.Final
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:${CDC_CONNECT_PORT:-8083}:8083"
+    environment:
+      BOOTSTRAP_SERVERS: ${KAFKA_BOOTSTRAP_SERVERS:-192.168.56.10:9092}
+      GROUP_ID: nt132-products-connect
+      CONFIG_STORAGE_TOPIC: nt132.cdc.configs
+      OFFSET_STORAGE_TOPIC: nt132.cdc.offsets
+      STATUS_STORAGE_TOPIC: nt132.cdc.status
+      CONNECT_CONFIG_STORAGE_REPLICATION_FACTOR: ${CDC_REPLICATION_FACTOR:-1}
+      CONNECT_OFFSET_STORAGE_REPLICATION_FACTOR: ${CDC_REPLICATION_FACTOR:-1}
+      CONNECT_STATUS_STORAGE_REPLICATION_FACTOR: ${CDC_REPLICATION_FACTOR:-1}
+      CONNECT_EXACTLY_ONCE_SOURCE_SUPPORT: enabled
+      CONNECT_CONFIG_PROVIDERS: env
+      CONNECT_CONFIG_PROVIDERS_ENV_CLASS: org.apache.kafka.common.config.provider.EnvVarConfigProvider
+      CONNECT_CONFIG_PROVIDERS_ENV_PARAM_ALLOWLIST_PATTERN: "CDC_SOURCE_.*"
+      CDC_SOURCE_HOST: ${DOCKER_INVENTORY_DB_HOST:-host.docker.internal}
+      CDC_SOURCE_PORT: ${DOCKER_INVENTORY_DB_PORT:-5432}
+      CDC_SOURCE_DB: ${INVENTORY_DB_NAME:-inventory_db}
+      CDC_SOURCE_USER: ${CDC_DB_USER:-inventory_cdc}
+      CDC_SOURCE_PASSWORD: ${CDC_DB_PASSWORD:?Set CDC_DB_PASSWORD}
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://localhost:8083/connectors"]
+      interval: 5s
+      timeout: 5s
+      retries: 40
+
+  cdc-register:
+    image: nt132-kafka-app:tv4-v1
+    pull_policy: never
+    command: ["python", "-m", "scripts.register_cdc"]
+    depends_on:
+      connect:
+        condition: service_healthy
+
+  cdc-consumer:
+    extends:
+      file: docker-compose.yml
+      service: stock-view
+    command: ["python", "-m", "services.stock_view.cdc"]
+    restart: unless-stopped
+    environment:
+      STOCK_VIEW_DB_PASSWORD: ${STOCK_VIEW_DB_PASSWORD:?Set STOCK_VIEW_DB_PASSWORD}
+    depends_on:
+      cdc-register:
+        condition: service_completed_successfully
