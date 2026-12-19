@@ -1,0 +1,88 @@
+# Layer after docker-compose.local.yml and docker-compose.cdc.yml.
+x-local-kafka: &local-kafka
+  KAFKA_BOOTSTRAP_SERVERS: broker:9092
+x-local-inventory: &local-inventory
+  <<: *local-kafka
+  INVENTORY_DB_HOST: inventory-postgres
+  INVENTORY_DB_PORT: "5432"
+
+services:
+  broker:
+    image: apache/kafka:4.1.2
+    environment:
+      KAFKA_NODE_ID: 1
+      KAFKA_PROCESS_ROLES: broker,controller
+      KAFKA_LISTENERS: PLAINTEXT://:9092,CONTROLLER://:9093
+      KAFKA_ADVERTISED_LISTENERS: PLAINTEXT://broker:9092
+      KAFKA_CONTROLLER_LISTENER_NAMES: CONTROLLER
+      KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: CONTROLLER:PLAINTEXT,PLAINTEXT:PLAINTEXT
+      KAFKA_CONTROLLER_QUORUM_VOTERS: 1@broker:9093
+      KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_MIN_ISR: 1
+      KAFKA_LOG_DIRS: /var/lib/kafka/data
+    volumes:
+      - cdc_broker_data:/var/lib/kafka/data
+    healthcheck:
+      test: ["CMD", "/opt/kafka/bin/kafka-topics.sh", "--bootstrap-server", "broker:9092", "--list"]
+      interval: 10s
+      timeout: 10s
+      retries: 20
+
+  inventory-postgres:
+    image: postgres:17.6-bookworm
+    command: ["postgres", "-c", "wal_level=logical"]
+    environment:
+      POSTGRES_USER: inventory_admin
+      POSTGRES_DB: ${INVENTORY_DB_NAME:-inventory_db}
+      POSTGRES_PASSWORD: ${LOCAL_POSTGRES_ADMIN_PASSWORD:?Set LOCAL_POSTGRES_ADMIN_PASSWORD}
+      INVENTORY_DB_USER: ${INVENTORY_DB_USER:-inventory_user}
+      INVENTORY_DB_PASSWORD: ${INVENTORY_DB_PASSWORD:?Set INVENTORY_DB_PASSWORD}
+      CDC_DB_USER: ${CDC_DB_USER:-inventory_cdc}
+      CDC_DB_PASSWORD: ${CDC_DB_PASSWORD:?Set CDC_DB_PASSWORD}
+    volumes:
+      - cdc_inventory_data:/var/lib/postgresql/data
+      - ./services/inventory/schema.sql:/opt/inventory/schema.sql:ro
+      - ./docker/init-inventory-cdc.sql:/docker-entrypoint-initdb.d/10-inventory.sql:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U \"$$POSTGRES_USER\" -d \"$$POSTGRES_DB\""]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+  connect:
+    environment:
+      BOOTSTRAP_SERVERS: broker:9092
+      CDC_SOURCE_HOST: inventory-postgres
+      CDC_SOURCE_PORT: "5432"
+    depends_on:
+      broker:
+        condition: service_healthy
+      inventory-postgres:
+        condition: service_healthy
+  cdc-consumer:
+    environment:
+      <<: *local-kafka
+      STOCK_VIEW_DB_HOST: stock-view-postgres
+      STOCK_VIEW_DB_PORT: "5432"
+    depends_on:
+      stock-view-postgres:
+        condition: service_healthy
+  inventory:
+    environment: *local-inventory
+  inventory-outbox:
+    environment: *local-inventory
+  payment:
+    environment: *local-kafka
+  notification:
+    environment: *local-kafka
+  stock-view:
+    environment: *local-kafka
+  order:
+    environment: *local-kafka
+  flash-sale:
+    environment: *local-kafka
+
+volumes:
+  cdc_broker_data:
+  cdc_inventory_data:

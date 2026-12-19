@@ -2,6 +2,18 @@
 
 Order → Inventory → Payment → Notification, với projection Stock View riêng.
 
+## CDC cho bảng sản phẩm
+
+PostgreSQL Inventory → WAL (`pgoutput`) → Debezium / Kafka Connect →
+`nt132_inventory.public.products` → CDC consumer → `stock_view_db.public.cdc_products`.
+Luồng này nhận cả SQL trực tiếp. Bảng `stock_levels` tiếp tục phục vụ luồng
+`inventory.updated` của Transactional Outbox. Broker VM1 và database ngoài dùng được qua
+overlay CDC. Overlay local bổ sung Kafka KRaft và PostgreSQL Inventory cho máy phát triển.
+
+Từ thư mục này, chạy `python -m scripts.test_cdc` để dựng project Docker kiểm thử riêng,
+kiểm tra snapshot ở lần chạy đầu, INSERT, UPDATE, DELETE, replay và restart.
+Xem [hướng dẫn chạy CDC local, triển khai lên VM và kiểm tra từng bước](docs/CDC.md).
+
 ## Contract và xử lý lỗi
 
 | Topic | Event | Key | Consumer group mặc định |
