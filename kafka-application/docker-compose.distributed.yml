@@ -1,0 +1,52 @@
+# Last overlay on the application VM. Requires Compose >= 2.24.4.
+x-remote: &remote
+  KAFKA_BOOTSTRAP_SERVERS: ${VM_KAFKA_BOOTSTRAP:?Set VM_KAFKA_BOOTSTRAP to the Kafka VM host and port}
+x-app: &app
+  environment: *remote
+  restart: unless-stopped
+  depends_on: !override
+    cdc-adapter:
+      condition: service_started
+    db-init:
+      condition: service_completed_successfully
+
+services:
+  broker: !reset null
+  topic-init: !reset null
+  connect:
+    environment:
+      BOOTSTRAP_SERVERS: ${VM_KAFKA_BOOTSTRAP:?Set VM_KAFKA_BOOTSTRAP}
+    depends_on: !override
+      db-init:
+        condition: service_completed_successfully
+  inventory-postgres:
+    restart: unless-stopped
+  stock-view-postgres:
+    restart: unless-stopped
+  inventory: *app
+  payment: *app
+  notification: *app
+  stock-view:
+    <<: *app
+    depends_on: !override
+      cdc-adapter:
+        condition: service_started
+      db-init:
+        condition: service_completed_successfully
+      stock-view-postgres:
+        condition: service_healthy
+  cdc-adapter:
+    environment: *remote
+  cdc-consumer:
+    environment: *remote
+  order:
+    environment: *remote
+  flash-sale:
+    environment: *remote
+  uc02:
+    environment: *remote
+  inventory-outbox:
+    environment: *remote
+
+volumes:
+  cdc_broker_data: !reset null

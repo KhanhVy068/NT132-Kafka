@@ -1,4 +1,5 @@
 .env
+.env.local
 .venv/
 __pycache__/
 *.pyc
@@ -10,3 +11,16 @@ __pycache__/
 coverage.xml
 reports/
 data/
+*.log
+*.dump
+*.dump.sql
+*.bak
+*.sql.bak
+*.backup
+*.sql.gz
+*.pem
+*.key
+backups/
+dumps/
+secrets/
+volumes/

@@ -21,20 +21,36 @@ verify_description() {
 
 main() {
     local bootstrap="${BOOTSTRAP_SERVER:-localhost:9092}"
+    local cli="${KAFKA_BIN:+$KAFKA_BIN/}kafka-topics.sh"
     local topic description
     local partitions=2 rf=1
     local topics=(orders.created inventory.results payments.results inventory.updated)
     for topic in "${topics[@]}"; do
-        kafka-topics.sh --bootstrap-server "$bootstrap" --create --if-not-exists \
-            --topic "$topic" --partitions "$partitions" --replication-factor "$rf"
-        description=$(kafka-topics.sh --bootstrap-server "$bootstrap" \
-            --describe --topic "$topic")
+        if [[ ${VERIFY_ONLY:-0} != 1 ]]; then
+            "$cli" --bootstrap-server "$bootstrap" --create --if-not-exists \
+                --topic "$topic" --partitions "$partitions" --replication-factor "$rf"
+        fi
+        description=$("$cli" --bootstrap-server "$bootstrap" \
+            --describe --topic "^${topic//./[.]}$")
         printf '%s\n' "$description"
         if ! verify_description "$description" "$partitions" "$rf"; then
-            printf 'ERROR: invalid topic configuration: %s\n' "$topic" >&2
+            printf 'ERROR: %s requires %s partitions, RF=%s. Existing topic left untouched.\n' "$topic" "$partitions" "$rf" >&2
             return 1
         fi
     done
+    # Empty databases may not emit any snapshot row before the adapter subscribes.
+    if [[ -n "${CDC_TOPIC_PREFIX:-}" ]]; then
+        for topic in products reservations; do
+            local name="$CDC_TOPIC_PREFIX.public.$topic"
+            if [[ ${VERIFY_ONLY:-0} != 1 ]]; then
+                "$cli" --bootstrap-server "$bootstrap" --create --if-not-exists \
+                    --topic "$name" --partitions 1 --replication-factor 1 \
+                    --config cleanup.policy=delete --config retention.ms=-1 --config retention.bytes=-1
+            fi
+            description=$("$cli" --bootstrap-server "$bootstrap" --describe --topic "^${name//./[.]}$")
+            verify_description "$description" 1 1 || { echo "Unexpected CDC topic $name" >&2; return 1; }
+        done
+    fi
     echo "TOPICS VERIFIED"
 }
 

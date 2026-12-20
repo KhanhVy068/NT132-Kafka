@@ -6,3 +6,4 @@ CREATE TABLE IF NOT EXISTS payment_decisions (
     payment_event JSONB NOT NULL,
     created_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP
 );
+CREATE INDEX IF NOT EXISTS payment_order_prefix ON payment_decisions(order_id varchar_pattern_ops);

@@ -6,7 +6,7 @@ services:
     ports:
       - "127.0.0.1:${CDC_CONNECT_PORT:-8083}:8083"
     environment:
-      BOOTSTRAP_SERVERS: ${KAFKA_BOOTSTRAP_SERVERS:-192.168.56.10:9092}
+      BOOTSTRAP_SERVERS: ${KAFKA_BOOTSTRAP_SERVERS:-broker:9092}
       GROUP_ID: nt132-products-connect
       CONFIG_STORAGE_TOPIC: nt132.cdc.configs
       OFFSET_STORAGE_TOPIC: nt132.cdc.offsets
@@ -30,7 +30,7 @@ services:
       retries: 40
 
   cdc-register:
-    image: nt132-kafka-app:tv4-v1
+    image: ${APP_IMAGE:-nt132-kafka-app:tv4-v1}
     pull_policy: never
     command: ["python", "-m", "scripts.register_cdc"]
     depends_on:
@@ -41,10 +41,29 @@ services:
     extends:
       file: docker-compose.yml
       service: stock-view
+    profiles: ["cdc-demo"]
     command: ["python", "-m", "services.stock_view.cdc"]
     restart: unless-stopped
     environment:
       STOCK_VIEW_DB_PASSWORD: ${STOCK_VIEW_DB_PASSWORD:?Set STOCK_VIEW_DB_PASSWORD}
+    depends_on:
+      cdc-register:
+        condition: service_completed_successfully
+
+  cdc-adapter:
+    build: .
+    image: ${APP_IMAGE:-nt132-kafka-app:tv4-v1}
+    command: ["python", "-m", "services.inventory.cdc_adapter"]
+    restart: unless-stopped
+
+    environment:
+      KAFKA_BOOTSTRAP_SERVERS: ${KAFKA_BOOTSTRAP_SERVERS:-broker:9092}
+      CDC_TOPIC_PREFIX: ${CDC_TOPIC_PREFIX:-nt132_inventory}
+      GROUP_CDC_ADAPTER: ${GROUP_CDC_ADAPTER:-nt132-cdc-adapter-group}
+      TOPIC_INVENTORY_UPDATED: ${TOPIC_INVENTORY_UPDATED:-inventory.updated}
+      TOPIC_INVENTORY_RESULTS: ${TOPIC_INVENTORY_RESULTS:-inventory.results}
+      ENABLE_AUTO_COMMIT: "false"
+
     depends_on:
       cdc-register:
         condition: service_completed_successfully

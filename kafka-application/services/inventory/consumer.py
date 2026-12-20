@@ -1,6 +1,9 @@
 
 import logging
 import json
+import signal
+from threading import Event
+from services.inventory.telemetry import Journal
 
 from confluent_kafka import KafkaException
 
@@ -149,6 +152,8 @@ def run_consumer(
     consumer=None,
     conn=None,
     stop_after=None,
+    journal=None,
+    stopping=None,
 ):
     """
     Chạy Inventory Consumer.
@@ -164,7 +169,8 @@ def run_consumer(
         if owns_consumer:
             consumer = create_consumer(
                 GROUP_INVENTORY,
-                config_overrides={"enable.auto.commit": False, "enable.auto.offset.store": False},
+                config_overrides={"enable.auto.commit": False, "enable.auto.offset.store": False,
+                                  **(journal.config() if journal else {})},
             )
 
         if owns_conn:
@@ -173,7 +179,7 @@ def run_consumer(
         consumer.subscribe([
             TOPIC_ORDERS,
             TOPIC_PAYMENTS,
-        ])
+        ], **(journal.callbacks() if journal else {}))
 
         logger.info(
             "Inventory Consumer subscribed to %s, %s",
@@ -182,6 +188,10 @@ def run_consumer(
         )
 
         while stop_after is None or count < stop_after:
+            if stopping and stopping.is_set():
+                if journal:
+                    journal.emit("STOPPING", "SIGTERM received, closing consumer")
+                break
             message = consumer.poll(1.0)
 
             if message is None:
@@ -212,18 +222,24 @@ def main():
 
     logger.info("Starting Inventory Consumer")
 
+    stopping = Event()
+    signal.signal(signal.SIGTERM, lambda *_: stopping.set())
+    journal = Journal()
     try:
-        run_consumer()
+        run_consumer(journal=journal, stopping=stopping)
 
     except KeyboardInterrupt:
         logger.info("Inventory Consumer stopped")
 
-    except Exception:
+    except Exception as exc:
+        journal.emit("ERROR", type(exc).__name__)
         logger.exception(
             "Inventory Consumer stopped due to error. "
             "Unprocessed offset was not committed."
         )
         raise
+    finally:
+        journal.close()
 
 
 if __name__ == "__main__":
