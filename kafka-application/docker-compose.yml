@@ -93,6 +93,6 @@ services:
 
   inventory-outbox:
     <<: *application
-    profiles: ["inventory"]
+    profiles: ["legacy-outbox"]
     command: ["python", "-m", "services.inventory.producer"]
     environment: *inventory-environment

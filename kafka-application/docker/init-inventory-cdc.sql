@@ -10,5 +10,5 @@ SET ROLE :"owner";
 \i /opt/inventory/schema.sql
 RESET ROLE;
 GRANT USAGE ON SCHEMA public TO :"reader";
-GRANT SELECT ON public.products TO :"reader";
-CREATE PUBLICATION nt132_products_pub FOR TABLE public.products;
+GRANT SELECT ON public.products, public.reservations TO :"reader";
+CREATE PUBLICATION nt132_inventory_pub FOR TABLE public.products, public.reservations WITH (publish = 'insert, update');

@@ -7,7 +7,7 @@ from urllib.error import HTTPError, URLError
 from urllib.request import Request, urlopen
 
 
-URL = "http://connect:8083/connectors/nt132-products"
+URL = "http://connect:8083/connectors/nt132-inventory"
 CONFIG = Path(__file__).resolve().parents[1] / "config" / "products-connector.json"
 
 
@@ -27,7 +27,7 @@ def register():
             if "FAILED" in states:
                 raise RuntimeError(f"Connector/task FAILED. Inspect {URL}/status and connect logs")
             if states == ["RUNNING", "RUNNING"]:
-                print("nt132-products connector and task 0 RUNNING")
+                print("nt132-inventory connector and task 0 RUNNING")
                 return
         except HTTPError as error:
             if error.code not in (404, 409, 500, 502, 503, 504):
@@ -36,7 +36,7 @@ def register():
         except (TimeoutError, URLError) as error:
             print(f"Connect unavailable ({type(error).__name__}), retrying", flush=True)
         sleep(2)
-    raise TimeoutError("nt132-products did not reach RUNNING within 180 seconds")
+    raise TimeoutError("nt132-inventory did not reach RUNNING within 180 seconds")
 
 
 if __name__ == "__main__":

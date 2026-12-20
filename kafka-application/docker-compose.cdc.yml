@@ -41,10 +41,29 @@ services:
     extends:
       file: docker-compose.yml
       service: stock-view
+    profiles: ["cdc-demo"]
     command: ["python", "-m", "services.stock_view.cdc"]
     restart: unless-stopped
     environment:
       STOCK_VIEW_DB_PASSWORD: ${STOCK_VIEW_DB_PASSWORD:?Set STOCK_VIEW_DB_PASSWORD}
+    depends_on:
+      cdc-register:
+        condition: service_completed_successfully
+
+  cdc-adapter:
+    build: .
+    image: nt132-kafka-app:tv4-v1
+    command: ["python", "-m", "services.inventory.cdc_adapter"]
+    restart: unless-stopped
+
+    environment:
+      KAFKA_BOOTSTRAP_SERVERS: ${KAFKA_BOOTSTRAP_SERVERS:-192.168.56.101:9092}
+      CDC_TOPIC_PREFIX: ${CDC_TOPIC_PREFIX:-nt132_inventory}
+      GROUP_CDC_ADAPTER: ${GROUP_CDC_ADAPTER:-nt132-cdc-adapter-group}
+      TOPIC_INVENTORY_UPDATED: ${TOPIC_INVENTORY_UPDATED:-inventory.updated}
+      TOPIC_INVENTORY_RESULTS: ${TOPIC_INVENTORY_RESULTS:-inventory.results}
+      ENABLE_AUTO_COMMIT: "false"
+
     depends_on:
       cdc-register:
         condition: service_completed_successfully

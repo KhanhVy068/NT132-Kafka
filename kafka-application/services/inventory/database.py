@@ -74,14 +74,7 @@ def get_reservation(conn, order_id):
 
 
 def seed_product(conn, product_id, stock):
-    """
-    Thêm sản phẩm mới:
-    - stock ban đầu
-    - version = 0
-    - ghi StockUpdated vào Outbox
-
-    Không ghi đè sản phẩm đã tồn tại.
-    """
+    """ Thêm sản phẩm mới; CDC theo dõi INSERT vào products. """
     require_text(product_id, "product_id", 50)
     if type(stock) is not int or not 0 <= stock <= INT_MAX:
         raise InvalidEvent("stock must be a nonnegative PostgreSQL INTEGER")
@@ -101,22 +94,7 @@ def seed_product(conn, product_id, stock):
 
         if product is None:
             return False
-
-        # Tạo Event với version ban đầu = 0
-        event = stock_updated(
-            product_id=product["product_id"],
-            stock_after=product["stock"],
-            version=product["version"],
-        )
-
-        # Ghi Outbox trong cùng Transaction
-        _add_outbox_event(
-            conn,
-            TOPIC_INVENTORY_UPDATED,
-            product_id,
-            event,
-        )
-
+      
         return True
 
 
@@ -142,7 +120,6 @@ def reserve_stock(conn, order_id, product_id, quantity):
     Giữ hàng an toàn:
     - Chống xử lý cùng order_id đồng thời
     - Không cho tồn kho âm
-    - Ghi Reservation và Outbox cùng Transaction
     """
     require_text(order_id, "order_id", 100)
     require_text(product_id, "product_id", 50)
@@ -217,32 +194,6 @@ def reserve_stock(conn, order_id, product_id, quantity):
             (order_id, product_id, quantity, status),
         )
 
-        # 7. Lưu kết quả Inventory vào Outbox
-        result_event = inventory_result(
-            order_id, product_id, success
-        )
-
-        _add_outbox_event(
-            conn,
-            TOPIC_INVENTORY_RESULTS,
-            order_id,
-            result_event,
-        )
-
-        # 8. Nếu giữ hàng thành công thì lưu StockUpdated
-        if success:
-            stock_event = stock_updated(
-                product_id=product_id,
-                stock_after=updated["stock"],
-                version=updated["version"],
-            )
-
-            _add_outbox_event(
-                conn,
-                TOPIC_INVENTORY_UPDATED,
-                product_id,
-                stock_event,
-            )
 
         return {
             "success": success,
@@ -316,19 +267,6 @@ def release_stock(conn, order_id):
             (order_id,),
         )
 
-        # 6. Ghi StockUpdated vào Outbox
-        stock_event = stock_updated(
-            product_id=reservation["product_id"],
-            stock_after=updated["stock"],
-            version=updated["version"],
-        )
-
-        _add_outbox_event(
-            conn,
-            TOPIC_INVENTORY_UPDATED,
-            reservation["product_id"],
-            stock_event,
-        )
 
         return {
             "released": True,
