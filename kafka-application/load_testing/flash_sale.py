@@ -19,6 +19,10 @@ from services.order.producer import create_order
 logger = logging.getLogger(__name__)
 
 
+def order_prefix(run_id):
+    return run_id if run_id.startswith("RB-TEST-") else f"ORD-{run_id}"
+
+
 @dataclass(frozen=True)
 class FlashSaleStats:
     run_id: str
@@ -61,7 +65,7 @@ def _validate_options(count, product_id, quantity, rate, run_id,
 def run_flash_sale(*, count, product_id, quantity=1, rate=0.0, run_id=None,
                    queue_timeout=15.0, flush_timeout=30.0, producer=None,
                    monotonic=time.monotonic, sleep=time.sleep,
-                   utc_now=None, stop_event=None):
+                   utc_now=None, stop_event=None, progress=None):
     """Send without waiting per delivery; poll and flush serve callbacks.
 
     ``rate=0`` means unlimited. A queue timeout fails the current order and
@@ -98,6 +102,8 @@ def run_flash_sale(*, count, product_id, quantity=1, rate=0.0, run_id=None,
             pending.remove(order_number)
             name = "acknowledged" if delivery_error is None else "delivery_failures"
             counters[name] += 1
+            if progress is not None:
+                progress(name, message)
             if delivery_error is not None:
                 logger.debug("Delivery failed for order %s: %s",
                              order_number, delivery_error)
@@ -120,7 +126,7 @@ def run_flash_sale(*, count, product_id, quantity=1, rate=0.0, run_id=None,
                     break
 
             event = create_order(product_id, quantity,
-                                 order_id=f"ORD-{run_id}-{order_number}")
+                                 order_id=f"{order_prefix(run_id)}-{order_number}")
             payload = serialize_event(event)
             pending.add(order_number)
             queue_deadline = monotonic() + queue_timeout
@@ -142,6 +148,8 @@ def run_flash_sale(*, count, product_id, quantity=1, rate=0.0, run_id=None,
                     if remaining <= 0:
                         pending.remove(order_number)
                         counters["immediate_failures"] += 1
+                        if progress is not None:
+                            progress("immediate_failures", None)
                         error = "Producer queue remained full until queue_timeout"
                         queue_expired = True
                         break
@@ -149,10 +157,14 @@ def run_flash_sale(*, count, product_id, quantity=1, rate=0.0, run_id=None,
                 except Exception as exc:
                     pending.remove(order_number)
                     counters["immediate_failures"] += 1
+                    if progress is not None:
+                        progress("immediate_failures", None)
                     error = str(exc)
                     break
                 else:
                     counters["submitted"] += 1
+                    if progress is not None:
+                        progress("submitted", None)
                     break
             producer.poll(0)
             if queue_expired or interrupted:
@@ -170,6 +182,8 @@ def run_flash_sale(*, count, product_id, quantity=1, rate=0.0, run_id=None,
         while len(pending) > accepted_pending:
             pending.remove(max(pending))
         try:
+            if progress is not None:
+                progress("flushing", None)
             producer.flush(flush_timeout)
         except KeyboardInterrupt:
             interrupted = True

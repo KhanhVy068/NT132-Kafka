@@ -5,3 +5,4 @@ CREATE TABLE IF NOT EXISTS notifications (
     payload JSONB NOT NULL,
     created_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP
 );
+CREATE INDEX IF NOT EXISTS notification_order_prefix ON notifications(order_id varchar_pattern_ops);

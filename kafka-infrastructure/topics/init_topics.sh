@@ -21,20 +21,29 @@ verify_description() {
 
 main() {
     local bootstrap="${BOOTSTRAP_SERVER:-localhost:9092}"
+    local cli="${KAFKA_BIN:+$KAFKA_BIN/}kafka-topics.sh"
     local topic description
     local partitions=2 rf=1
     local topics=(orders.created inventory.results payments.results inventory.updated)
     for topic in "${topics[@]}"; do
-        kafka-topics.sh --bootstrap-server "$bootstrap" --create --if-not-exists \
+        "$cli" --bootstrap-server "$bootstrap" --create --if-not-exists \
             --topic "$topic" --partitions "$partitions" --replication-factor "$rf"
-        description=$(kafka-topics.sh --bootstrap-server "$bootstrap" \
-            --describe --topic "$topic")
+        description=$("$cli" --bootstrap-server "$bootstrap" \
+            --describe --topic "^${topic//./[.]}$")
         printf '%s\n' "$description"
         if ! verify_description "$description" "$partitions" "$rf"; then
-            printf 'ERROR: invalid topic configuration: %s\n' "$topic" >&2
+            printf 'ERROR: %s requires %s partitions, RF=%s. Existing topic left untouched.\n' "$topic" "$partitions" "$rf" >&2
             return 1
         fi
     done
+    # Empty databases may not emit any snapshot row before the adapter subscribes.
+    if [[ -n "${CDC_TOPIC_PREFIX:-}" ]]; then
+        for topic in products reservations; do
+            "$cli" --bootstrap-server "$bootstrap" --create --if-not-exists \
+                --topic "$CDC_TOPIC_PREFIX.public.$topic" --partitions 1 --replication-factor 1 \
+                --config cleanup.policy=delete --config retention.ms=-1 --config retention.bytes=-1
+        done
+    fi
     echo "TOPICS VERIFIED"
 }
 

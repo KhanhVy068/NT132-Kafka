@@ -14,13 +14,14 @@ from common.event_schema import (
 
 from config.topics import TOPIC_INVENTORY_RESULTS, TOPIC_INVENTORY_UPDATED
 from common.service_database import require_idle
-from common.event_validation import InvalidEvent, require_text, require_quantity, INT_MAX
+from services.inventory.product_service import create_product
+from common.event_validation import InvalidEvent, require_text, require_quantity
 
 load_dotenv()
 
 
 def init_db(conn):
-    """Tạo bảng từ schema.sql, dành cho DB chưa có dữ liệu."""
+    """Tạo bảng và áp dụng migration lặp lại an toàn từ schema.sql."""
     schema_path = Path(__file__).with_name("schema.sql")
     sql = schema_path.read_text(encoding="utf-8")
 
@@ -74,28 +75,8 @@ def get_reservation(conn, order_id):
 
 
 def seed_product(conn, product_id, stock):
-    """ Thêm sản phẩm mới; CDC theo dõi INSERT vào products. """
-    require_text(product_id, "product_id", 50)
-    if type(stock) is not int or not 0 <= stock <= INT_MAX:
-        raise InvalidEvent("stock must be a nonnegative PostgreSQL INTEGER")
-
-    with conn.transaction():
-        product = conn.execute(
-            """
-            INSERT INTO products (
-                product_id, stock, version
-            )
-            VALUES (%s, %s, 0)
-            ON CONFLICT (product_id) DO NOTHING
-            RETURNING product_id, stock, version
-            """,
-            (product_id, stock),
-        ).fetchone()
-
-        if product is None:
-            return False
-      
-        return True
+    """Keep the original boolean result for legacy callers."""
+    return create_product(conn, product_id, stock) is not None
 
 
 def _lock_order(conn, order_id):
@@ -150,7 +131,7 @@ def reserve_stock(conn, order_id, product_id, quantity):
         # 3. Khóa sản phẩm trước khi kiểm tra tồn kho
         product = conn.execute(
             """
-            SELECT stock, version
+            SELECT stock, version, is_active
             FROM products
             WHERE product_id = %s
             FOR UPDATE
@@ -162,7 +143,7 @@ def reserve_stock(conn, order_id, product_id, quantity):
             raise InvalidEvent("Sản phẩm không tồn tại")
 
         # 4. Kiểm tra đủ hàng hay không
-        success = product["stock"] >= quantity
+        success = product["is_active"] and product["stock"] >= quantity
         status = "RESERVED" if success else "REJECTED"
 
         updated = None
@@ -173,7 +154,8 @@ def reserve_stock(conn, order_id, product_id, quantity):
                 """
                 UPDATE products
                 SET stock = stock - %s,
-                    version = version + 1
+                    version = version + 1,
+                    updated_at = clock_timestamp()
                 WHERE product_id = %s
                   AND stock >= %s
                 RETURNING stock, version
@@ -244,7 +226,8 @@ def release_stock(conn, order_id):
             """
             UPDATE products
             SET stock = stock + %s,
-                version = version + 1
+                version = version + 1,
+                updated_at = clock_timestamp()
             WHERE product_id = %s
             RETURNING stock, version
             """,
