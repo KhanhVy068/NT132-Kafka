@@ -1,28 +1,22 @@
 """Host side. Never forward a shell command or Compose arguments from an HTTP client."""
 import json
-import os
 from pathlib import Path
 import subprocess
 import sys
 from threading import Lock
 from fastapi import HTTPException
+from scripts.deployment import selection, host_env
 
 ROOT = Path(__file__).resolve().parents[2]
-PROJECT = 'nt132-kafka-test-4b'
-ENV = dict(os.environ,COMPOSE_PROJECT_NAME=PROJECT,STACK_ENV='.env.test4b',
-           PYTHONUTF8='1',MSYS_NO_PATHCONV='1')
-ENV.pop('COMPOSE_PROFILES',None)
-DC = ['docker','compose','-p',PROJECT,'--env-file','.env.test4b']
-for suffix in ('','.local','.cdc','.cdc.local'):
-    DC.extend(['-f',f'docker-compose{suffix}.yml'])
-DC += ['--profile','inventory']
+PROJECT, ENV_FILE, REMOTE, DC = selection()
+ENV = host_env(PROJECT, ENV_FILE)
 TOOLS = DC+['run','--rm','--no-deps','-T']
 LOCK = Lock()
 
 
 def call(args, data=None, timeout=140):
-    if not (ROOT/'.env.test4b').is_file():
-        raise HTTPException(503,'Thiếu .env.test4b')
+    if not (ROOT/ENV_FILE).is_file():
+        raise HTTPException(503,'Thiếu '+ENV_FILE)
     try:
         result=subprocess.run(args,cwd=ROOT,env=ENV,capture_output=True,text=True,
                               input=data,encoding='utf8',errors='replace',timeout=timeout)
@@ -40,6 +34,21 @@ def call(args, data=None, timeout=140):
     return result.stdout.strip()
 
 
+def remote_broker():
+    # Use the application network and test the advertised leader as well as metadata.
+    candidates = call(['docker','ps','--filter','label=com.docker.compose.project='+PROJECT,
+                       '--format','{{.Names}}']).split()
+    service = next((s for s in ('stock-view','payment','inventory','notification','cdc-adapter')
+                    if PROJECT+'-'+s+'-1' in candidates), None)
+    cmd = DC+['exec','-T',service] if service else TOOLS+['--entrypoint','python','uc02']
+    try:
+        call(cmd+(['python'] if service else [])+['-B','-','broker'],
+             (ROOT/'scripts/check_stack.py').read_text(encoding='utf8'), timeout=18)
+        return 'running'
+    except HTTPException:
+        return 'unknown'
+
+
 def services():
     rows=call(['docker','ps','-a','--no-trunc','--filter','label=com.docker.compose.project='+PROJECT,
                '--format','{{json .}}'])
@@ -47,12 +56,18 @@ def services():
     for line in rows.splitlines():
         r=json.loads(line)
         name=r['Names'].removeprefix(PROJECT+'-')
-        out.append(dict(name=name,state=r['State'],status=r['Status']))
+        if not REMOTE or name != 'broker-1':
+            out.append(dict(name=name,state=r['State'],status=r['Status']))
+    if REMOTE:
+        out.append(dict(name='broker-1',state=remote_broker(),remote=True,
+                        status='Kafka VM · chỉ giám sát kết nối và topic'))
     return sorted(out,key=lambda x:x['name'])
 
 
 def service(name,op):
     base,no=name.rsplit('-',1)
+    if REMOTE and base == 'broker':
+        raise HTTPException(403,'Điều khiển Kafka trên VM Kafka.')
     ids=call(['docker','ps','-aq','--no-trunc','--filter','label=com.docker.compose.project='+PROJECT,
               '--filter','label=com.docker.compose.service='+base,
               '--filter','label=com.docker.compose.container-number='+no,
@@ -80,7 +95,7 @@ def rb(*args):
 def multi(uc, action, key=None, **fields):
     job = (ROOT / "scripts" / "multi_orders.py").read_text(encoding="utf-8")
     settings = {}
-    if action == "order":
+    if action in ("order", "normal"):
         env = json.loads(call(["docker", "inspect", PROJECT+"-payment-1",
                                "--format", "{{json .Config.Env}}"]))
         settings = {k: v for k, v in (line.split("=", 1) for line in env)
@@ -88,7 +103,7 @@ def multi(uc, action, key=None, **fields):
     # Only the local module is executable. Request fields always travel as JSON.
     runner = ("import sys,json,os; settings,payload=json.load(sys.stdin); "
               "os.environ.update(settings)\n" + job)
-    request = dict(uc=uc, action=action, key=key, **fields)
+    request = dict(uc=uc, action=action, key=key, project=PROJECT, **fields)
     result = json.loads(call(TOOLS+["--entrypoint", "python", "uc02", "-Bu", "-c", runner],
                              json.dumps([settings, request]), timeout=210))
     if "error" in result:

@@ -3,7 +3,7 @@ import argparse
 import json
 import os
 from pathlib import Path
-import re
+from scripts.deployment import selection
 from queue import Queue, Empty
 import subprocess
 from threading import Thread
@@ -11,8 +11,6 @@ import time
 from uuid import uuid4
 
 ROOT = Path(__file__).resolve().parents[1]
-FILES = ("docker-compose.yml", "docker-compose.local.yml", "docker-compose.cdc.yml",
-         "docker-compose.cdc.local.yml")
 
 
 def run(*args):
@@ -22,21 +20,20 @@ def run(*args):
 
 class Control:
     def __init__(self, session=None):
-        project = os.environ.get("COMPOSE_PROJECT_NAME", "")
-        if not re.fullmatch(r"nt132-kafka-test-[a-z0-9-]+", project):
-            raise ValueError("Set COMPOSE_PROJECT_NAME to an isolated nt132-kafka-test-* project")
+        project, env, remote, self.compose = selection()
+        if not project.startswith("nt132-kafka-test-") and "STACK_MODE" not in os.environ:
+            raise ValueError("Select the target stack explicitly via scripts/select.sh")
         self.project = project
-        env = os.environ["STACK_ENV"]
-        if not re.fullmatch(r"\.env\.[a-zA-Z0-9_-]+", env) or not (ROOT / env).is_file():
+        if not (ROOT / env).is_file():
             raise ValueError("Use a project-specific STACK_ENV")
-        self.compose = ["docker", "compose", "-p", project, "--env-file", env]
-        for file in FILES:
-            self.compose.extend(["-f", file])
-        self.compose.extend(["--profile", "inventory"])
         config = json.loads(run(*self.compose, "config", "--format", "json"))
         if config["name"] != project or config["networks"]["default"]["name"] != project+"_default":
             raise ValueError("Unexpected Compose network")
-        dependencies = ("broker", "inventory-postgres", "stock-view-postgres")
+        dependencies = ("inventory-postgres", "stock-view-postgres")
+        if not remote:
+            dependencies += ("broker",)
+        elif "broker" in config["services"]:
+            raise ValueError("Unexpected local broker")
         infos = json.loads(run("docker", "inspect", *(project+"-"+s+"-1" for s in dependencies)))
         if len(infos) != len(dependencies):
             raise ValueError("Missing dependency")
@@ -111,6 +108,8 @@ class Control:
         return self.request("status", containers=list(self.containers().values()))
 
     def action(self, op, name):
+        if op == "kill" and not self.project.startswith("nt132-kafka-test-"):
+            raise ValueError("SIGKILL is restricted to test stacks")
         if op not in ("start", "stop", "restart", "kill"):
             raise ValueError("Unsupported operation")
         row = self.containers().get(name)

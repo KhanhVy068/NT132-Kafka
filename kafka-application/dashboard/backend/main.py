@@ -58,7 +58,8 @@ def root():
 
 @router.get('/health',tags=['9A'])
 def health():
-    return dict(status='ok',project=b.PROJECT,service='dashboard-host')
+    return dict(status='ok',project=b.PROJECT,service='dashboard-host',
+                mode='distributed' if b.REMOTE else 'local')
 
 
 @router.get('/services',tags=['9B'])

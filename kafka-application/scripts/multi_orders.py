@@ -248,8 +248,8 @@ def replay_job(db, inv, pay, note, state, action, items):
         compare(inv, state)
 
 
-def run(uc, action, key=None, items=None, payment_result=None):
-    require(os.getenv("UC02_PROJECT") == "nt132-kafka-test-4b", "Sai project")
+def run(uc, action, project, key=None, items=None, payment_result=None):
+    require(project and os.getenv("UC02_PROJECT") == project, "Sai project")
     with ExitStack() as stack:
         db, inv, pay, note = [stack.enter_context(m.get_connection())
                               for m in (view, inventory, payments, notifications)]

@@ -87,6 +87,7 @@ def load(control, case, n):
 
 def main():
     with Control("RB-TEST-"+uuid4().hex[:12]) as c:
+        check(c.project.startswith("nt132-kafka-test-"), "isolated tests only")
         print("session", c.session, flush=True)
         check(list(c.containers()) == ["inventory-1"], "start with one Inventory")
         one = wait_for(c, "TC01", 1)

@@ -8,7 +8,7 @@ with httpx.Client(base_url='http://127.0.0.1:18001',timeout=150,trust_env=False)
         r=client.get(path)
         r.raise_for_status()
         if path.endswith('/services'):
-            assert any(item['name']=='broker-1' for item in r.json())
+            assert any(item['name']=='broker-1' and item['state']=='running' for item in r.json())
         if path.endswith('P01'):
             assert any(item['product_id']=='P01' for item in r.json())
         print('OK',path)

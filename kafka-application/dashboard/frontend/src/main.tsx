@@ -257,13 +257,13 @@ function Services({ only = false }: { only?: boolean }) {
                   x.name,
                 );
             return [
-              <b title={x.status}>{x.name}</b>,
+              <b title={x.status}>{x.remote ? "Kafka · VM từ xa" : x.name}</b>,
               <Badge v={x.state} />,
-              allowed ? (
+              x.remote ? <button disabled title={x.status}>Chỉ giám sát</button> : allowed ? (
                 <button
                   disabled={j.busy}
                   onClick={() => {
-                    if (!on || confirm("Dừng " + x.name + " trong test-4b?"))
+                    if (!on || confirm("Dừng " + x.name + " trong môi trường đang chọn?"))
                       j.run(async () => {
                         await post(
                           "services/" + x.name + "/" + (on ? "stop" : "start"),
@@ -1058,7 +1058,7 @@ function Multi({ replay }: { replay: boolean }) {
             }}
           />
           <small>
-            Đơn sử dụng tồn kho thật trong test-4b. Số trong ngoặc là tồn kho
+            Đơn sử dụng tồn kho thật của môi trường đang chọn. Số trong ngoặc là tồn kho
             lần đọc gần nhất.
           </small>
         </section>

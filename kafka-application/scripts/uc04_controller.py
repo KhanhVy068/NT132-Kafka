@@ -1,4 +1,4 @@
-"""UC04 controller. Run from kafka-application/scripts on test-4b only."""
+"""UC04 controller. Run from kafka-application/scripts on the selected stack."""
 import argparse
 import re
 import json
@@ -9,7 +9,6 @@ import sys
 import time
 from uuid import uuid4
 
-PROJECT = "nt132-kafka-test-4b"
 def require(condition, message):
     if not condition:
         raise RuntimeError(message)
@@ -19,18 +18,20 @@ def require(condition, message):
 ACTIONS = ("init","order","fault-on","fault-off","prepare","reset-offset","replay","status","history")
 
 def host():
-    cli = argparse.ArgumentParser(description="UC04 • test-4b")
+    cli = argparse.ArgumentParser(description="UC04")
     cli.add_argument("action",choices=ACTIONS)
     cli.add_argument("session",help="Mã phiên mới hoặc đã lưu, 1-16 chữ thường và số")
     args = cli.parse_args()
     require(re.fullmatch("[a-z0-9]{1,16}",args.session),"Mã phiên không hợp lệ.")
     root = Path(__file__).resolve().parent.parent
-    require((root / ".env.test4b").is_file(), "Thiếu .env.test4b trong kafka-application.")
-    dc = ["docker", "compose", "-p", PROJECT, "--env-file", ".env.test4b"]
-    for suffix in ("", ".local", ".cdc", ".cdc.local"):
-        dc += ["-f", "docker-compose" + suffix + ".yml"]
-    dc += ["--profile", "inventory"]
-    env = dict(os.environ, COMPOSE_PROJECT_NAME=PROJECT, STACK_ENV=".env.test4b")
+    if __package__:
+        from .deployment import selection, host_env
+    else:
+        from deployment import selection, host_env
+    PROJECT, filename, remote, dc = selection()
+    if not (root / filename).is_file():
+        raise RuntimeError("Missing " + filename)
+    env = host_env(PROJECT, filename)
     def read(*args):
         return subprocess.check_output(dc + list(args), cwd=root, env=env, timeout=30).decode()
     cfg = json.loads(read("config", "--format", "json"))
@@ -38,8 +39,11 @@ def host():
     running = set(read("ps", "--status", "running", "--services").split())
     needed = {"broker","connect","cdc-adapter","payment","inventory","stock-view",
               "notification","inventory-postgres","stock-view-postgres"}
+    if remote:
+        needed.discard("broker")
     require(not needed-running, "Thiếu dịch vụ: " + str(sorted(needed-running)))
-    settings = {}
+    settings = {"DEMO_PROJECT": PROJECT, "EXPECTED_BOOTSTRAP":
+                cfg["services"]["payment"]["environment"]["KAFKA_BOOTSTRAP_SERVERS"]}
     for name, prefix, host_name in [("inventory","INVENTORY_DB_","inventory-postgres"),
                                      ("stock-view","STOCK_VIEW_DB_","stock-view-postgres")]:
         service = cfg["services"][name]["environment"]
@@ -70,7 +74,7 @@ def demo(action, session):
     from services.payment.consumer import simulate_payment
     from services.payment.settings import PaymentSettings
     from services.stock_view import database as view
-    require(BOOTSTRAP_SERVERS == "broker:9092" and topic == "inventory.updated", "Sai broker/topic.")
+    require(BOOTSTRAP_SERVERS == os.environ["EXPECTED_BOOTSTRAP"] and topic == "inventory.updated", "Sai broker/topic.")
     os.environ.update(PGCONNECT_TIMEOUT="5", PGOPTIONS="-c statement_timeout=10000")
 
     with ExitStack() as stack:

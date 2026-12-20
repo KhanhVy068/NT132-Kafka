@@ -1,11 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")/../.."
-export COMPOSE_PROJECT_NAME=nt132-kafka-test-4b STACK_ENV=.env.test4b MSYS_NO_PATHCONV=1 PYTHONUTF8=1
-unset COMPOSE_PROFILES
-v=dashboard/backend/.venv
-py="$v/Scripts/python.exe"
-[[ -e "$py" ]] || py="$v/bin/python"
+source dashboard/runtime.sh
 case "${1:-}" in
   install)
     if [[ ! -e "$py" ]]; then
@@ -18,7 +14,7 @@ case "${1:-}" in
   test) "$py" -m unittest -v dashboard.backend.test_api;;
   verify) "$py" -m dashboard.backend.verify;;
   start)
-    for f in .env.test4b demo/rebalancing.py scripts/uc04_controller.py scripts/uc05_distribution.py; do
+    for f in "$STACK_ENV" "$py" demo/rebalancing.py scripts/uc04_controller.py scripts/uc05_distribution.py; do
       [[ -f "$f" ]] || { echo "Thiếu $f"; exit 1; }
     done
     docker info >/dev/null

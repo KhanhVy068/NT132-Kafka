@@ -1,5 +1,7 @@
 # Triển khai NT132 Kafka trên một VM Ubuntu
 
+Hướng dẫn này dành cho một máy. Để chạy Windows hoặc tách Kafka và Application trên hai VM, xem [hướng dẫn chọn môi trường](../../docs/deployment-two-vms.md).
+
 Hướng dẫn này dùng Docker Compose một broker KRaft, PostgreSQL 17, Debezium và CDC Adapter. Mô hình phù hợp cho demo, không có dự phòng broker. Clone **toàn bộ repository** vì Compose mount script từ thư mục bên cạnh `kafka-infrastructure/topics`. Không chạy Compose riêng của `kafka-infrastructure` (project `nt132-broker`) trong quy trình này.
 
 ## 1. Chuẩn bị VM

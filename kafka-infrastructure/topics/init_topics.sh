@@ -26,8 +26,10 @@ main() {
     local partitions=2 rf=1
     local topics=(orders.created inventory.results payments.results inventory.updated)
     for topic in "${topics[@]}"; do
-        "$cli" --bootstrap-server "$bootstrap" --create --if-not-exists \
-            --topic "$topic" --partitions "$partitions" --replication-factor "$rf"
+        if [[ ${VERIFY_ONLY:-0} != 1 ]]; then
+            "$cli" --bootstrap-server "$bootstrap" --create --if-not-exists \
+                --topic "$topic" --partitions "$partitions" --replication-factor "$rf"
+        fi
         description=$("$cli" --bootstrap-server "$bootstrap" \
             --describe --topic "^${topic//./[.]}$")
         printf '%s\n' "$description"
@@ -39,9 +41,14 @@ main() {
     # Empty databases may not emit any snapshot row before the adapter subscribes.
     if [[ -n "${CDC_TOPIC_PREFIX:-}" ]]; then
         for topic in products reservations; do
-            "$cli" --bootstrap-server "$bootstrap" --create --if-not-exists \
-                --topic "$CDC_TOPIC_PREFIX.public.$topic" --partitions 1 --replication-factor 1 \
-                --config cleanup.policy=delete --config retention.ms=-1 --config retention.bytes=-1
+            local name="$CDC_TOPIC_PREFIX.public.$topic"
+            if [[ ${VERIFY_ONLY:-0} != 1 ]]; then
+                "$cli" --bootstrap-server "$bootstrap" --create --if-not-exists \
+                    --topic "$name" --partitions 1 --replication-factor 1 \
+                    --config cleanup.policy=delete --config retention.ms=-1 --config retention.bytes=-1
+            fi
+            description=$("$cli" --bootstrap-server "$bootstrap" --describe --topic "^${name//./[.]}$")
+            verify_description "$description" 1 1 || { echo "Unexpected CDC topic $name" >&2; return 1; }
         done
     fi
     echo "TOPICS VERIFIED"

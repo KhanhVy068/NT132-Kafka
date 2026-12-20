@@ -10,7 +10,12 @@ class TestAPI(unittest.TestCase):
         self.addCleanup(self.c.close)
 
     def test_health(self):
-        self.assertEqual(self.c.get('/api/v1/health').json()['project'],'nt132-kafka-test-4b')
+        self.assertEqual(self.c.get('/api/v1/health').json()['project'],m.b.PROJECT)
+
+    def test_remote_is_read_only(self):
+        with patch.object(m.b, 'REMOTE', True), patch.object(m.b, 'call') as call:
+            self.assertEqual(self.c.post('/api/v1/services/broker-1/stop').status_code, 403)
+            call.assert_not_called()
 
     def test_spec(self):
         self.assertIn('/api/v1/distribution/{sid}/{case}',self.c.get('/openapi.json').json()['paths'])

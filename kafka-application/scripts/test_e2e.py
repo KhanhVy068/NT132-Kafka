@@ -1,6 +1,6 @@
 """Run from kafka-application: python scripts/test_e2e.py [--run-id ID] [--timeout 120].
 
-Uses the running local Compose services. Leaves E2E records in place.
+Uses the selected Compose services. Leaves E2E records in place.
 The observer assigns partitions directly and never commits offsets.
 """
 import argparse
@@ -24,18 +24,18 @@ def launch():
     if not re.fullmatch("[A-Za-z0-9-]{1,32}", args.run_id) or args.timeout < 1:
         parser.error("Use 1-32 letters, digits or hyphens and a positive timeout")
     root = Path(__file__).resolve().parents[1]
-    project = os.getenv("COMPOSE_PROJECT_NAME", "nt132-kafka")
-    if not re.fullmatch(r"nt132-kafka(?:-test-[a-z0-9-]+)?", project):
-        raise RuntimeError("Expected nt132-kafka or nt132-kafka-test-*")
-    compose = ["docker", "compose", "-p", project, "--env-file", os.getenv("STACK_ENV", ".env")]
-    for suffix in ("", ".local", ".cdc", ".cdc.local"):
-        compose.extend(["-f", f"docker-compose{suffix}.yml"])
-    compose.extend(["--profile", "inventory"])
+    if __package__:
+        from .deployment import selection
+    else:
+        from deployment import selection
+    project, filename, _, compose = selection(dashboard=False)
+    if not (root / filename).is_file():
+        raise RuntimeError("Missing " + filename)
     config = json.loads(subprocess.check_output(
         compose + ["config", "--format", "json"], cwd=root, timeout=20))
     if config["name"] != project:
         raise RuntimeError("Unexpected project")
-    env = {}
+    env = {"EXPECTED_BOOTSTRAP": config["services"]["payment"]["environment"]["KAFKA_BOOTSTRAP_SERVERS"]}
     for service in ("inventory", "notification", "stock-view"):
         prefix = service.upper().replace("-", "_") + "_DB_"
         settings = config["services"][service]["environment"]
@@ -71,8 +71,8 @@ def run(run_id, timeout):
     print("Run", run_id, "timeout", timeout)
     deadline = time.monotonic() + timeout
     settings = PaymentSettings.from_env()
-    if BOOTSTRAP_SERVERS != "broker:9092" or settings.mode != "random" or not 0 < settings.success_rate < 1:
-        raise RuntimeError("Expected local broker and deterministic random Payment mode")
+    if BOOTSTRAP_SERVERS != os.environ["EXPECTED_BOOTSTRAP"] or settings.mode != "random" or not 0 < settings.success_rate < 1:
+        raise RuntimeError("Expected configured broker and deterministic random Payment mode")
     os.environ.update(PGCONNECT_TIMEOUT="5", PGOPTIONS="-c statement_timeout=5000")
 
     def remaining():
@@ -190,7 +190,19 @@ def run(run_id, timeout):
         print("Observed", {t: len(events[t]) for t in topics}, "settled", settled)
         after = snapshot()
         print("Table sizes", [(t, len(a), len(b)) for (_, t), a, b in zip(tables, before, after)])
-        unchanged = all(all(row in new for row in old) for old, new in zip(before, after))
+        # Avoid a quadratic scan of every historical event after large Flash Sales.
+        # Compare entire rows, including JSON values, by the schema's primary key.
+        def preserved(table, old, new):
+            if not old:
+                return True
+            keys = ("topic", "partition_id", "kafka_offset") if table == "consumer_errors" else (next(iter(old[0])),)
+            def pk(row):
+                return tuple(row[k] for k in keys)
+            current = {pk(row): row for row in new}
+            return all(current.get(pk(row)) == row for row in old)
+
+        unchanged = all(preserved(table, old, new)
+                        for (_, table), old, new in zip(tables, before, after))
         print("Existing rows unchanged", unchanged)
 
         def index(rows, key):

@@ -1,4 +1,4 @@
-"""Live checks on test-4b only. Run with python -m dashboard.backend.verify_multi."""
+"""Live checks on isolated test projects only. Run with python -m dashboard.backend.verify_multi."""
 import json
 import time
 from uuid import uuid4
@@ -15,7 +15,8 @@ def main(uc04_only=False):
         assert r.is_success, (path, r.status_code, r.text[:130])
         return r.json()
 
-    assert b.PROJECT == "nt132-kafka-test-4b"
+    if not b.PROJECT.startswith("nt132-kafka-test-"):
+        raise RuntimeError("Use an isolated test project")
     active = {s["name"] for s in api("services") if s["state"] == "running"}
     assert {"inventory-1", "payment-1", "notification-1"} <= active
     prefix = "MULTI-"+uuid4().hex[:10]

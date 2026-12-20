@@ -1,4 +1,4 @@
-"""UC05 - Run under kafka-application/scripts using the test-4b Compose stack."""
+"""UC05 - Run under kafka-application/scripts using the selected Compose stack."""
 import argparse
 import json
 import os
@@ -7,7 +7,6 @@ import re
 import subprocess
 import time
 
-PROJECT = "nt132-kafka-test-4b"
 SERVICES = ("notification", "inventory", "payment")
 
 
@@ -34,13 +33,14 @@ def host():
         if k in args:
             need(re.fullmatch("[a-z0-9]{1,12}", args[k]), "Use 1-12 letters or digits.")
     root = Path(__file__).resolve().parents[1]
-    need((root / ".env.test4b").is_file(), "Missing .env.test4b")
-    cmd = ["docker", "compose", "-p", PROJECT, "--env-file", ".env.test4b"]
-    for suffix in ("", ".local", ".cdc", ".cdc.local"):
-        cmd.extend(["-f", "docker-compose"+suffix+".yml"])
-    cmd.extend(["--profile", "inventory"])
-    env = dict(os.environ, COMPOSE_PROJECT_NAME=PROJECT, STACK_ENV=".env.test4b")
-
+    if __package__:
+        from .deployment import selection, host_env
+    else:
+        from deployment import selection, host_env
+    PROJECT, filename, remote, cmd = selection()
+    if not (root / filename).is_file():
+        raise RuntimeError("Missing " + filename)
+    env = host_env(PROJECT, filename)
     def read(*params):
         return subprocess.check_output(cmd+list(params), cwd=root, env=env, timeout=40)
 
@@ -55,11 +55,13 @@ def host():
         print(read("ps", "-a", service).decode())
         return
     active = read("ps", "--services", "--status", "running").decode().split()
-    need({"stock-view","broker","inventory-postgres","cdc-adapter","connect"} <= set(active),
+    need({"stock-view","inventory-postgres","cdc-adapter","connect"} <= set(active)
+         and (remote or "broker" in active),
          "Check broker, PostgreSQL, Connect, CDC Adapter and Stock View.")
     if args["action"] == "order":
         need("inventory" in active, "Inventory must be running to reserve stock.")
-    settings = {}
+    settings = {"DEMO_PROJECT": PROJECT, "EXPECTED_BOOTSTRAP":
+                cfg["services"]["stock-view"]["environment"]["KAFKA_BOOTSTRAP_SERVERS"]}
     for service in SERVICES:
         values = cfg["services"][service]["environment"]
         prefix = service.upper()+"_DB_"
@@ -91,7 +93,7 @@ def run(action, active, session="", case="", outcome=None):
     from services.payment.consumer import simulate_payment
     from services.payment.settings import PaymentSettings
 
-    need(BOOTSTRAP_SERVERS=="broker:9092","Unexpected Kafka broker")
+    need(BOOTSTRAP_SERVERS == os.environ["EXPECTED_BOOTSTRAP"],"Unexpected Kafka broker")
     settings = PaymentSettings.from_env()
     os.environ.update(PGOPTIONS="-c statement_timeout=5000")
     with inventory.get_connection() as inv, payments.get_connection() as pay, notifications.get_connection() as note:

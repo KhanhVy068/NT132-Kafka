@@ -1,5 +1,5 @@
 """UC04: chạy từ kafka-application bằng python scripts/uc04_replay.py.
-Chỉ cho project Docker test-4b. Dùng nhóm Kafka mới và bảng PG tạm theo phiên.
+Theo cấu hình triển khai. Dùng nhóm Kafka mới và bảng PG tạm theo phiên.
 """
 import json
 import os
@@ -9,7 +9,6 @@ import sys
 import time
 from uuid import uuid4
 
-PROJECT = "nt132-kafka-test-4b"
 WAIT = "UC04_NEXT"
 
 
@@ -26,12 +25,14 @@ def pause(label):
 
 def host():
     root = Path(__file__).resolve().parent.parent
-    require((root / ".env.test4b").is_file(), "Thiếu .env.test4b trong kafka-application.")
-    dc = ["docker", "compose", "-p", PROJECT, "--env-file", ".env.test4b"]
-    for suffix in ("", ".local", ".cdc", ".cdc.local"):
-        dc += ["-f", "docker-compose" + suffix + ".yml"]
-    dc += ["--profile", "inventory"]
-    env = dict(os.environ, COMPOSE_PROJECT_NAME=PROJECT, STACK_ENV=".env.test4b")
+    if __package__:
+        from .deployment import selection, host_env
+    else:
+        from deployment import selection, host_env
+    PROJECT, filename, remote, dc = selection()
+    if not (root / filename).is_file():
+        raise RuntimeError("Missing " + filename)
+    env = host_env(PROJECT, filename)
     def read(*args):
         return subprocess.check_output(dc + list(args), cwd=root, env=env, timeout=30).decode()
     cfg = json.loads(read("config", "--format", "json"))
@@ -39,8 +40,11 @@ def host():
     running = set(read("ps", "--status", "running", "--services").split())
     needed = {"broker","connect","cdc-adapter","payment","inventory","stock-view",
               "notification","inventory-postgres","stock-view-postgres"}
+    if remote:
+        needed.discard("broker")
     require(not needed-running, "Thiếu dịch vụ: " + str(sorted(needed-running)))
-    settings = {}
+    settings = {"DEMO_PROJECT": PROJECT, "EXPECTED_BOOTSTRAP":
+                cfg["services"]["payment"]["environment"]["KAFKA_BOOTSTRAP_SERVERS"]}
     for name, prefix, host_name in [("inventory","INVENTORY_DB_","inventory-postgres"),
                                      ("stock-view","STOCK_VIEW_DB_","stock-view-postgres")]:
         service = cfg["services"][name]["environment"]
@@ -83,7 +87,7 @@ def demo():
     from services.payment.consumer import simulate_payment
     from services.payment.settings import PaymentSettings
     from services.stock_view import database as view
-    require(BOOTSTRAP_SERVERS == "broker:9092" and topic == "inventory.updated", "Sai broker/topic.")
+    require(BOOTSTRAP_SERVERS == os.environ["EXPECTED_BOOTSTRAP"] and topic == "inventory.updated", "Sai broker/topic.")
     os.environ.update(PGCONNECT_TIMEOUT="5", PGOPTIONS="-c statement_timeout=10000")
     run = uuid4().hex[:12]
     pid, group = "RP-TEST-"+run, "uc04-replay-"+run
@@ -96,7 +100,7 @@ def demo():
                 return candidate
         raise RuntimeError("Không chọn được đơn thanh toán thành công. Kiểm tra Payment.")
     ids = [order_id(1),order_id(2)]
-    print("Project:", PROJECT, "| Sản phẩm:", pid, "| Group:", group)
+    print("Project:", os.environ["DEMO_PROJECT"], "| Sản phẩm:", pid, "| Group:", group)
     with ExitStack() as stack:
         inv = stack.enter_context(inventory.get_connection())
         db = stack.enter_context(view.get_connection())

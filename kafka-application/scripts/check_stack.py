@@ -10,6 +10,24 @@ def require(condition, message):
         raise RuntimeError(message)
 
 
+def broker():
+    from confluent_kafka import TopicPartition
+    from confluent_kafka.admin import AdminClient, OffsetSpec
+    from config.kafka_config import BOOTSTRAP_SERVERS
+    admin = AdminClient({"bootstrap.servers": BOOTSTRAP_SERVERS})
+    metadata = admin.list_topics(timeout=6)
+    wanted = ("orders.created", "inventory.results", "inventory.updated", "payments.results",
+              "nt132_inventory.public.products", "nt132_inventory.public.reservations")
+    for name in wanted:
+        info = metadata.topics.get(name)
+        require(info and not info.error and info.partitions, "Missing topic " + name)
+    # Fetch offsets from the advertised leader, not just the bootstrap connection.
+    for future in admin.list_offsets({TopicPartition(t, 0): OffsetSpec.latest() for t in wanted},
+                                     request_timeout=5).values():
+        future.result(timeout=6)
+    print("Kafka reachable, six topics available")
+
+
 def ready():
     from confluent_kafka.admin import AdminClient
     from config.kafka_config import GROUP_INVENTORY, GROUP_NOTIFICATION, GROUP_PAYMENT, GROUP_STOCK_VIEW
@@ -20,7 +38,7 @@ def ready():
             [(t["id"], t["state"]) for t in status["tasks"]] == [(0, "RUNNING")],
             "nt132-inventory or task 0 not running")
     print("nt132-inventory and task 0 RUNNING")
-    admin = AdminClient({"bootstrap.servers": "broker:9092"})
+    admin = AdminClient({"bootstrap.servers": os.environ["KAFKA_BOOTSTRAP_SERVERS"]})
     topics = admin.list_topics(timeout=8).topics
     for table in ("products", "reservations"):
         name = "nt132_inventory.public." + table
@@ -80,7 +98,9 @@ def database(service):
 
 if __name__ == "__main__":
     try:
-        if sys.argv[1] == "ready":
+        if sys.argv[1] == "broker":
+            broker()
+        elif sys.argv[1] == "ready":
             ready()
         else:
             database(sys.argv[1])

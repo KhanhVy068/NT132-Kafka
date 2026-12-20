@@ -1,5 +1,9 @@
 .git
 .venv
+**/.venv*
+**/node_modules
+dashboard/frontend/dist
+dashboard/backend/uploads
 **/__pycache__
 **/*.pyc
 .env

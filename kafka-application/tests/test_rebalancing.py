@@ -10,7 +10,7 @@ from services.inventory.telemetry import Journal
 
 class RebalancingTests(unittest.TestCase):
     def test_no_main_project(self):
-        with patch.dict(os.environ, COMPOSE_PROJECT_NAME="nt132-kafka"):
+        with patch.dict(os.environ, {"COMPOSE_PROJECT_NAME": "nt132-kafka"}, clear=True):
             with self.assertRaises(ValueError):
                 Control()
 

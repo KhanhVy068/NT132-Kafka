@@ -17,6 +17,7 @@ cho cluster lab mới. Không đổi identity hoặc xóa volume để chữa st
 Sau khi được phép dùng Docker CLI, CMD có thể validate mà không khởi động container:
 
 ```bat
+set KAFKA_ADVERTISED_HOST=kafka-vm.invalid
 docker compose --env-file .env.example config --quiet
 ```
 
@@ -33,7 +34,8 @@ Chỉ chạy khi mạng/volume đã được kiểm tra và được phép tri�
 ```bash
 docker compose up -d --wait --wait-timeout 180 kafka
 docker compose logs --tail 100 kafka
-docker compose exec -T kafka sh -c 'PATH=/opt/kafka/bin:$PATH BOOTSTRAP_SERVER=kafka:19092 bash /work/topics/init_topics.sh'
+bash scripts/stack.sh topics
+bash scripts/stack.sh verify
 docker compose exec -T kafka /opt/kafka/bin/kafka-metadata-quorum.sh --bootstrap-server kafka:19092 describe --status
 ```
 
